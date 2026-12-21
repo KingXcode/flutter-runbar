@@ -294,6 +294,7 @@ final class AppModel: ObservableObject {
     private var logShutdownStarted = false
     private var store: SessionStore?
     let network = NetworkMonitor()
+    let processMetrics = ProcessNetworkMonitor()
     private var coordinator: ProjectRunCoordinator?
     var busy: Bool { projectRuns.values.contains(where: \.isBusy) }
     var activeCount: Int { projectRuns.values.filter(\.isBusy).count }
@@ -309,6 +310,7 @@ final class AppModel: ObservableObject {
             self.store = store
             curlWorkspace.configure(root: store.root)
             network.configure(root: store.root)
+            processMetrics.configure(root: store.root)
             proxyCertificates.configure(directory: store.root.appendingPathComponent("proxy-certificates", isDirectory: true))
             skillInstaller.configure(root: store.root)
             mcp.configure(root: store.root) { [weak self] in
@@ -854,6 +856,7 @@ final class AppModel: ObservableObject {
         case .started(let value):
             applicationConnections[id]?.sessionID = value.id; replace(value)
             network.started(projectID: id, sessionID: value.id, enabled: applications.first { $0.id == id }?.networkCaptureEnabled == true)
+            processMetrics.started(sessionID: value.id, projectPath: value.projectPath, startedAt: value.startedAt, attachmentPID: value.attachment?.processID, proxyPort: value.proxyCapture.map { Int($0.port) })
             if let endpoint = applicationConnections[id]?.endpoint { network.discovered(endpoint, sessionID: value.id) }
             if selectedApplication == id { selectedSession = value.id; loadLog() }
         case .connected(let streams):
@@ -864,7 +867,7 @@ final class AppModel: ObservableObject {
         case .output(let sessionID):
             if selectedSession == sessionID { refreshLogAfterOutput() }
         case .finished(let value):
-            network.finished(value.id); replace(value)
+            network.finished(value.id); processMetrics.finished(value.id); replace(value)
             let exited = applicationConnections[id]?.message == "App 已退出" || applicationConnections[id]?.candidate.map { !ApplicationDiscovery.isCurrent($0) } == true
             applicationConnections[id]?.phase = .idle; applicationConnections[id]?.endpoint = nil; applicationConnections[id]?.devToolsURL = nil
             applicationConnections[id]?.message = exited ? "App 已退出" : value.error == nil ? "已断开" : "连接已中断"
@@ -1076,6 +1079,7 @@ final class AppModel: ObservableObject {
             await self.devToolsServer.stop()
             await logLoader.clear()
             await network.shutdown()
+            await processMetrics.shutdown()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
     }
@@ -1084,6 +1088,9 @@ final class AppModel: ObservableObject {
         case .stateChanged(let id, let state): projectRuns[id] = state
         case .started(let id, let value):
             network.started(projectID: id, sessionID: value.id, enabled: config.projects.first { $0.id == id }?.networkCaptureEnabled == true)
+            processMetrics.started(sessionID: value.id, projectPath: value.projectPath, startedAt: value.startedAt, proxyPort: value.proxyCapture.map { Int($0.port) }) { [weak self] in
+                await self?.coordinator?.activeProcesses().first(where: { $0.sessionID == value.id })?.processID
+            }
             replace(value)
             // Another project's start or finish must not steal the viewed log.
             if selectedProject == id { selectedSession = value.id; loadLog() }
@@ -1095,6 +1102,7 @@ final class AppModel: ObservableObject {
             saveWorkflowValues(values, projectID: projectID, presetID: presetID)
         case .finished(let id, let value):
             network.finished(value.id)
+            processMetrics.finished(value.id)
             let hadStarted = history.contains { $0.id == value.id }
             replace(value)
             if selectedSession == value.id { loadLog() }

@@ -101,7 +101,12 @@ struct ProxyCaptureSettingsView: View {
 }
 
 struct NetworkWorkspaceView: View {
-    enum Source: String, CaseIterable { case devtools = "DevTools", proxyHTTP = "代理 HTTP", webSocket = "WebSocket" }
+    enum Source: String, CaseIterable {
+        case devtools = "DevTools"
+        case proxyHTTP = "代理 HTTP"
+        case webSocket = "WebSocket"
+        case monitor = "连接与流量"
+    }
     @ObservedObject var model: AppModel
     @ObservedObject var monitor: NetworkMonitor
     let session: RunSession
@@ -112,6 +117,7 @@ struct NetworkWorkspaceView: View {
     @State private var showingRewriteRules = false
     private var directory: URL? { monitor.directory(session.id)?.deletingLastPathComponent().appendingPathComponent("proxy", isDirectory: true) }
     private var rewriteProjectID: UUID? { model.config.projects.first { $0.path == session.projectPath }?.id }
+    private var isProxyTab: Bool { source == .proxyHTTP || source == .webSocket }
     var body: some View {
         VStack(spacing: 6) {
             ViewThatFits(in: .horizontal) {
@@ -119,10 +125,23 @@ struct NetworkWorkspaceView: View {
                     sourcePicker
                     captureStatus
                     Spacer(minLength: 0)
+                    if source != .monitor {
+                        LiveMetricsSummaryPill(monitor: model.processMetrics, sessionID: session.id) {
+                            source = .monitor
+                        }
+                    }
                     captureActions
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) { sourcePicker; Spacer(minLength: 0) }
+                    HStack(spacing: 8) {
+                        sourcePicker
+                        Spacer(minLength: 0)
+                        if source != .monitor {
+                            LiveMetricsSummaryPill(monitor: model.processMetrics, sessionID: session.id) {
+                                source = .monitor
+                            }
+                        }
+                    }
                     HStack(spacing: 8) { captureStatus; Spacer(minLength: 0); captureActions }
                 }
                 VStack(alignment: .leading, spacing: 5) {
@@ -130,7 +149,7 @@ struct NetworkWorkspaceView: View {
                     HStack(spacing: 8) { captureStatus; Spacer(minLength: 0); captureActions.labelStyle(.iconOnly) }
                 }
             }.fixedSize(horizontal: false, vertical: true).controlSize(.small)
-            if source != .devtools, let warning = status?.warning {
+            if isProxyTab, let warning = status?.warning {
                 HStack(spacing: 8) {
                     Text(warning).font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                         .lineLimit(2).help(warning)
@@ -139,12 +158,14 @@ struct NetworkWorkspaceView: View {
                     }
                 }
             }
-            if source != .devtools, let dropped = status?.dropped, dropped > 0 {
+            if isProxyTab, let dropped = status?.dropped, dropped > 0 {
                 Text("\(dropped) 个采集事件未缓存").font(.caption).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if source == .devtools {
                 NetworkPanel(model: model, monitor: monitor, session: session)
+            } else if source == .monitor {
+                NetworkMetricsView(monitor: model.processMetrics, session: session)
             } else if session.proxyCapture != nil, let directory {
                 if source == .proxyHTTP {
                     NetworkPanel(model: model, monitor: monitor, session: session, proxyMode: true, captureRevision: status?.updatedAt ?? .distantPast)
@@ -177,11 +198,11 @@ struct NetworkWorkspaceView: View {
     private var sourcePicker: some View {
         Picker("网络数据来源", selection: $source) {
             ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 290)
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 365)
             .accessibilityLabel("网络数据来源")
     }
     @ViewBuilder private var captureStatus: some View {
-        if source != .devtools, let info = session.proxyCapture {
+        if isProxyTab, let info = session.proxyCapture {
             Text(session.status == .running ? (status?.message ?? info.address) : "本地历史缓存 · 代理已结束")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 .frame(minWidth: 80, alignment: .leading)
@@ -189,7 +210,7 @@ struct NetworkWorkspaceView: View {
         }
     }
     @ViewBuilder private var captureActions: some View {
-        if source != .devtools {
+        if isProxyTab {
             HStack(spacing: 8) {
                 if source == .proxyHTTP, rewriteProjectID != nil {
                     Button("响应改写…", systemImage: "pencil.line") { showingRewriteRules = true }
@@ -210,6 +231,41 @@ struct NetworkWorkspaceView: View {
                 Button("抓包设置", systemImage: "gearshape") { showingSettings = true }
                     .disabled(model.selectedProject.map { model.state(for: $0).isBusy } == true)
             }.fixedSize()
+        }
+    }
+}
+
+private struct LiveMetricsSummaryPill: View {
+    @ObservedObject var monitor: ProcessNetworkMonitor
+    let sessionID: UUID
+    let onTap: () -> Void
+    @AppStorage("networkMetricsHideLoopback") private var hideLoopback = false
+
+    var body: some View {
+        if let state = monitor.liveStates[sessionID], let latest = state.latest {
+            Button(action: onTap) {
+                HStack(spacing: 6) {
+                    Text("TCP \(latest.tcpCount(hideLoopback: hideLoopback))")
+                        .foregroundStyle(.purple)
+                    Text("·").foregroundStyle(.tertiary)
+                    Text("↓ \(NetworkMetricFormatter.speed(latest.downloadBytesPerSec))")
+                        .foregroundStyle(.blue)
+                    Text("↑ \(NetworkMetricFormatter.speed(latest.uploadBytesPerSec))")
+                        .foregroundStyle(.green)
+                    Text("·").foregroundStyle(.tertiary)
+                    Text(NetworkMetricFormatter.bytes(latest.totalTrafficBytes))
+                        .foregroundStyle(.secondary)
+                }
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(nsColor: .separatorColor).opacity(0.6)))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("实时 TCP 连接数与网络流量，点击切换到「连接与流量」面板查看趋势图与明细")
+            .accessibilityLabel("实时连接与流量摘要")
         }
     }
 }

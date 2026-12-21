@@ -10,9 +10,12 @@
 #include <spawn.h>
 #include <pthread.h>
 #include <sys/wait.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <sys/file.h>
 #ifdef __APPLE__
+#include <arpa/inet.h>
+#include <libproc.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
 #endif
@@ -217,4 +220,137 @@ int rb_spawn_proxy(const char *shell, const char *command, const char *directory
     int result = rb_spawn_unlocked(shell, command, directory, path, proxy, pid, output_fd, input_fd);
     pthread_mutex_unlock(&spawn_mutex);
     return result;
+}
+
+#ifdef __APPLE__
+static int pid_in_set(pid_t pid, const pid_t *set, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (set[i] > 1 && set[i] == pid) return 1;
+    }
+    return 0;
+}
+
+static pid_t lookup_ppid_in_snapshot(pid_t pid, const struct kinfo_proc *procs, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (procs[i].kp_proc.p_pid == pid) {
+            return procs[i].kp_eproc.e_ppid;
+        }
+    }
+    return 0;
+}
+#endif
+
+size_t rb_list_descendant_pids(const pid_t *roots, size_t root_count, pid_t *out_pids, size_t max_pids) {
+    if (!roots || root_count == 0 || !out_pids || max_pids == 0) return 0;
+#ifdef __APPLE__
+    int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+    size_t size = 0;
+    if (sysctl(name, 3, NULL, &size, NULL, 0) < 0 || size == 0) return 0;
+    size += size / 8 + sizeof(struct kinfo_proc) * 32;
+    struct kinfo_proc *procs = malloc(size);
+    if (!procs) return 0;
+    if (sysctl(name, 3, procs, &size, NULL, 0) < 0) {
+        free(procs);
+        return 0;
+    }
+    size_t count = size / sizeof(struct kinfo_proc);
+    size_t written = 0;
+    for (size_t i = 0; i < count && written < max_pids; ++i) {
+        if (procs[i].kp_proc.p_stat == SZOMB) continue;
+        pid_t pid = procs[i].kp_proc.p_pid;
+        pid_t pgid = procs[i].kp_eproc.e_pgid;
+        if (pid <= 1) continue;
+        int match = pid_in_set(pid, roots, root_count) || pid_in_set(pgid, roots, root_count);
+        if (!match) {
+            pid_t cursor = procs[i].kp_eproc.e_ppid;
+            for (int depth = 0; depth < 64 && cursor > 1; ++depth) {
+                if (pid_in_set(cursor, roots, root_count)) {
+                    match = 1;
+                    break;
+                }
+                pid_t next = lookup_ppid_in_snapshot(cursor, procs, count);
+                if (next == cursor) break;
+                cursor = next;
+            }
+        }
+        if (match && !pid_in_set(pid, out_pids, written)) {
+            out_pids[written++] = pid;
+        }
+    }
+    free(procs);
+    return written;
+#else
+    size_t written = 0;
+    for (size_t i = 0; i < root_count && written < max_pids; ++i) {
+        if (roots[i] > 1) out_pids[written++] = roots[i];
+    }
+    return written;
+#endif
+}
+
+int rb_process_name(pid_t pid, char *buffer, size_t size) {
+    if (pid <= 1 || !buffer || size == 0) return 0;
+    buffer[0] = '\0';
+#ifdef __APPLE__
+    int len = proc_name(pid, buffer, (uint32_t)size);
+    if (len > 0) {
+        buffer[size - 1] = '\0';
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+size_t rb_list_tcp_sockets(pid_t pid, rb_tcp_socket_info *out_sockets, size_t max_sockets) {
+    if (pid <= 1 || !out_sockets || max_sockets == 0) return 0;
+#ifdef __APPLE__
+    int buf_size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (buf_size <= 0) return 0;
+    buf_size += (int)(sizeof(struct proc_fdinfo) * 32);
+    struct proc_fdinfo *fds = malloc((size_t)buf_size);
+    if (!fds) return 0;
+    int actual = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, buf_size);
+    if (actual <= 0) {
+        free(fds);
+        return 0;
+    }
+    size_t fd_count = (size_t)actual / sizeof(struct proc_fdinfo);
+    size_t written = 0;
+    for (size_t i = 0; i < fd_count && written < max_sockets; ++i) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        struct socket_fdinfo si;
+        int info_size = proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, (int)sizeof(si));
+        if (info_size != (int)sizeof(si)) continue;
+        if (si.psi.soi_kind != SOCKINFO_TCP) continue;
+        int family = si.psi.soi_family;
+        if (family != AF_INET && family != AF_INET6) continue;
+        int state = si.psi.soi_proto.pri_tcp.tcpsi_state;
+        // Skip unbound/closed TCP sockets (TSI_S_CLOSED == 0).
+        if (state == 0) continue;
+
+        rb_tcp_socket_info item;
+        memset(&item, 0, sizeof(item));
+        item.pid = pid;
+        item.family = (family == AF_INET6) ? 6 : 4;
+        item.state = state;
+        const struct in_sockinfo *in_info = &si.psi.soi_proto.pri_tcp.tcpsi_ini;
+        item.local_port = ntohs((uint16_t)in_info->insi_lport);
+        item.remote_port = ntohs((uint16_t)in_info->insi_fport);
+        if (family == AF_INET) {
+            inet_ntop(AF_INET, &in_info->insi_laddr.ina_46.i46a_addr4, item.local_addr, sizeof(item.local_addr));
+            inet_ntop(AF_INET, &in_info->insi_faddr.ina_46.i46a_addr4, item.remote_addr, sizeof(item.remote_addr));
+        } else {
+            inet_ntop(AF_INET6, &in_info->insi_laddr.ina_6, item.local_addr, sizeof(item.local_addr));
+            inet_ntop(AF_INET6, &in_info->insi_faddr.ina_6, item.remote_addr, sizeof(item.remote_addr));
+        }
+        out_sockets[written++] = item;
+    }
+    free(fds);
+    return written;
+#else
+    (void)pid;
+    (void)out_sockets;
+    (void)max_sockets;
+    return 0;
+#endif
 }
