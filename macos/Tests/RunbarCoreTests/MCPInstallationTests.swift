@@ -32,6 +32,7 @@ final class MCPInstallationTests: XCTestCase {
         XCTAssertEqual(RunbarMCPAgent.qoderCLI.configurationFile(home: home, environment: [:]).path, home.appendingPathComponent(".qoder/settings.json").path)
         XCTAssertEqual(RunbarMCPAgent.qoderCNCLI.configurationFile(home: home, environment: [:]).path, home.appendingPathComponent(".qoder-cn/settings.json").path)
         XCTAssertEqual(RunbarMCPAgent.workbuddy.configurationFile(home: home, environment: [:]).path, home.appendingPathComponent(".workbuddy/mcp.json").path)
+        XCTAssertEqual(RunbarMCPAgent.antigravity.configurationFile(home: home, environment: [:]).path, home.appendingPathComponent(".gemini/config/mcp_config.json").path)
         let override = root.appendingPathComponent("override")
         XCTAssertEqual(RunbarMCPAgent.codex.configurationFile(home: home, environment: ["CODEX_HOME": override.path]).path, override.appendingPathComponent("config.toml").path)
         XCTAssertEqual(RunbarMCPAgent.claudeCode.configurationFile(home: home, environment: ["CLAUDE_CONFIG_DIR": override.path]).path, override.appendingPathComponent(".claude.json").path)
@@ -79,7 +80,7 @@ final class MCPInstallationTests: XCTestCase {
 
     func testJSONClientSchemasAndUnrelatedSettingsSurviveRoundTrip() async throws {
         let root = try fixture(), installer = RunbarMCPInstaller(backupRoot: root.appendingPathComponent("backups"))
-        for agent in [RunbarMCPAgent.claudeCode, .cursor, .qoderCLI, .qoderCNCLI, .workbuddy] {
+        for agent in [RunbarMCPAgent.claudeCode, .cursor, .qoderCLI, .qoderCNCLI, .workbuddy, .antigravity] {
             let file = agent.configurationFile(home: root.appendingPathComponent(agent.rawValue), environment: [:])
             let key = "mcpServers"
             let original: [String: Any] = ["theme": "custom", "nested": ["enabled": true, "values": [1, 2, 3]], key: ["other": ["command": "keep-me", "args": ["--test"]]]]
@@ -221,7 +222,7 @@ final class MCPInstallationTests: XCTestCase {
         let root = try fixture(), installer = RunbarMCPInstaller(backupRoot: root.appendingPathComponent("backups"))
         let before = "{\n  \"huge\" : 1234567890123456789012345678901234567890,\n\t\"precise\":1.2345678901234567890123456789,\n  \"mcpServers\" : { \"other\" : {\"command\":\"keep\"}"
         let after = " },\n  \"negativeZero\": -0.00000000000000000000000000001\n}\n"
-        for agent in [RunbarMCPAgent.claudeCode, .cursor, .qoderCLI, .qoderCNCLI, .workbuddy] {
+        for agent in [RunbarMCPAgent.claudeCode, .cursor, .qoderCLI, .qoderCNCLI, .workbuddy, .antigravity] {
             let file = root.appendingPathComponent(agent.rawValue + ".json")
             try write(before + after, to: file)
             _ = try await installer.install(agent: agent, file: file, connection: connection)

@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 
 public enum RunbarMCPAgent: String, CaseIterable, Sendable {
-    case codex, claudeCode, cursor, qoderCLI, qoderCNCLI, workbuddy
+    case codex, claudeCode, cursor, qoderCLI, qoderCNCLI, workbuddy, antigravity
 
     public var title: String {
         switch self {
@@ -12,7 +12,12 @@ public enum RunbarMCPAgent: String, CaseIterable, Sendable {
         case .qoderCLI: return "Qoder CLI"
         case .qoderCNCLI: return "Qoder CN CLI"
         case .workbuddy: return "WorkBuddy"
+        case .antigravity: return "Antigravity"
         }
+    }
+
+    fileprivate var omitsHTTPType: Bool {
+        self == .cursor || self == .workbuddy || self == .antigravity
     }
 
     /// User-level configurations only. Project configurations are deliberately separate.
@@ -34,6 +39,7 @@ public enum RunbarMCPAgent: String, CaseIterable, Sendable {
             let root = environment[variable].flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil } ?? home.appendingPathComponent(fallback)
             return root.appendingPathComponent("settings.json")
         case .workbuddy: return home.appendingPathComponent(".workbuddy/mcp.json")
+        case .antigravity: return home.appendingPathComponent(".gemini/config/mcp_config.json")
         }
     }
 }
@@ -234,7 +240,7 @@ private struct MCPConfigurationDocument {
             let authorization = headers?.first { $0.key.lowercased() == "authorization" }?.value as? String
             let disabled = (entry["enabled"] as? Bool) == false || (entry["disabled"] as? Bool) == true
             let dynamicCodexAuth = agent == .codex && (entry["bearer_token_env_var"] != nil || entry["env_http_headers"] != nil)
-            let wrongType = agent == .codex ? false : (agent == .cursor || agent == .workbuddy ? entry["type"] != nil : (entry["type"] as? String) != "http")
+            let wrongType = agent == .codex ? false : (agent.omitsHTTPType ? entry["type"] != nil : (entry["type"] as? String) != "http")
             let shortTimeout = agent == .codex ? (entry["tool_timeout_sec"] as? Int ?? 0) < 45 : ((agent == .qoderCLI || agent == .qoderCNCLI) && (entry["timeout"] as? Int ?? 0) < 45_000)
             if url != connection.address || authorization != "Bearer " + connection.token || disabled || dynamicCodexAuth || wrongType || shortTimeout {
                 return RunbarMCPInspection(state: .needsUpdate, message: "已安装，连接配置需更新")
@@ -253,7 +259,7 @@ private struct MCPConfigurationDocument {
             for key in headers.keys where key.lowercased() == "authorization" { headers.removeValue(forKey: key) }
             headers["Authorization"] = "Bearer " + connection.token
             value["headers"] = headers
-            if agent == .cursor || agent == .workbuddy { value.removeValue(forKey: "type") } else { value["type"] = "http" }
+            if agent.omitsHTTPType { value.removeValue(forKey: "type") } else { value["type"] = "http" }
             value.removeValue(forKey: "disabled"); value.removeValue(forKey: "enabled")
             if agent == .qoderCLI || agent == .qoderCNCLI { value["timeout"] = 45_000 }
             replacement = value

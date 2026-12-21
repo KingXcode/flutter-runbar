@@ -218,6 +218,8 @@ Flutter 项目以 Debug 模式运行且调试服务就绪后，可点击右上�
 
 macOS 原生工程集中在 `macos/`；仓库根目录保留项目文档、共享扩展和 Skill。
 
+Windows 端的技术选型、功能分期和迁移风险见 [Windows 端可行性分析](docs/windows-feasibility.md)。
+
 - `macos/Sources/`、`macos/Tests/`、`macos/Resources/`：原生源码、测试和应用资源。
 - `macos/Package.swift`：共享模块与 Swift Package 测试配置。
 - `macos/scripts/`：构建、资源打包、测试和截图脚本。

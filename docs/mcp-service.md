@@ -47,6 +47,7 @@ tool_timeout_sec = 45
 | Qoder CLI | `~/.qoder/settings.json`；不等同于 Qoder IDE 的 MCP 配置。 |
 | Qoder CN CLI | `~/.qoder-cn/settings.json` |
 | WorkBuddy | `~/.workbuddy/mcp.json` |
+| Antigravity | `~/.gemini/config/mcp_config.json` |
 
 配置位置不同，可从对应行的「更改配置文件…」选择已有文件，之后再点击安装；选择文件本身不会写入配置。路径会记住，也可「恢复默认位置」。项目级或托管配置可能覆盖用户级同名服务器，最终是否加载以客户端为准。
 

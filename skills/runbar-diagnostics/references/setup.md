@@ -14,10 +14,10 @@ Skill 教 AI 使用 Runbar 工具，不代替 MCP 连接。先在本机 Runbar �
 
 1. 使用包含 MCP 功能的 Runbar 构建，打开「设置 → AI 连接（MCP）」并开启；看到服务已开启后继续。
 2. 在 Runbar 运行项目或关联 Flutter App，需要查看网络请求时开启对应来源的网络采集。
-3. 在「安装到 AI Agent」勾选 Codex、Claude Code、Cursor、Qoder CLI、Qoder CN CLI 或 WorkBuddy，核对配置位置后点击「安装 / 更新所选」。可以批量选择；位置不同可从对应行选择已有配置文件。安装前备份原配置，只管理 Runbar 条目。
+3. 在「安装到 AI Agent」勾选 Codex、Claude Code、Cursor、Qoder CLI、Qoder CN CLI、WorkBuddy 或 Antigravity，核对配置位置后点击「安装 / 更新所选」。可以批量选择；位置不同可从对应行选择已有配置文件。安装前备份原配置，只管理 Runbar 条目。
 4. 重连 MCP 或重启客户端并确认 Runbar 工具可用；Qoder CLI 可执行 `/mcp reload`，客户端仍可能要求启用服务器或批准工具权限。保持 Runbar 运行。重置令牌或修改端口后，重新更新对应 Agent 并重连，不假定旧配置仍有效。
 
-默认文件：Codex `~/.codex/config.toml`、Claude Code `~/.claude.json`、Cursor `~/.cursor/mcp.json`、Qoder CLI `~/.qoder/settings.json`、Qoder CN CLI `~/.qoder-cn/settings.json`、WorkBuddy `~/.workbuddy/mcp.json`。Qoder CLI 与 IDE 配置不同。JSON 配置需无注释和尾逗号；配置格式无法安全处理或有同名冲突时，安装器显示原因并保留原文件，可使用手动配置。
+默认文件：Codex `~/.codex/config.toml`、Claude Code `~/.claude.json`、Cursor `~/.cursor/mcp.json`、Qoder CLI `~/.qoder/settings.json`、Qoder CN CLI `~/.qoder-cn/settings.json`、WorkBuddy `~/.workbuddy/mcp.json`、Antigravity `~/.gemini/config/mcp_config.json`。Qoder CLI 与 IDE 配置不同。JSON 配置需无注释和尾逗号；配置格式无法安全处理或有同名冲突时，安装器显示原因并保留原文件，可使用手动配置。
 
 OpenCode 等其他支持 Streamable HTTP 的客户端可用「复制通用 HTTP 配置」，按其实际格式填写地址及 Authorization 请求头。Codex 也可手动合并「复制 Codex 配置」，保留其他设置。需要移除时，在 Runbar 勾选对应 Agent，点击「从所选 Agent 卸载」；服务关闭时仍可卸载，只移除所选文件中的 Runbar 连接，诊断 Skill 单独管理。原配置备份位于 `~/Library/Application Support/FlutterRunbar/mcp-config-backups/`，本次操作结果可在 Finder 中显示备份。
 
